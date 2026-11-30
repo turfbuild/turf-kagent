@@ -1,0 +1,9 @@
+# The agent of manifests/kagent with the prompt for
+# manifests/turf-by-reference, which names the configuration by reference
+# (README, "The configuration by reference").
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../kagent
+patches:
+  - path: agent.yaml

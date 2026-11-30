@@ -1,0 +1,34 @@
+# The MCP server without the examples image. init takes a source instead of a
+# path: it resolves the tag to a digest, reports the digest, and fetches the
+# package into scratch of its own. TF_DATA_DIR and the /turf/data volume were
+# there because the mounted configurations are read-only, so they go too.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: turf-mcp-server
+  namespace: turf
+spec:
+  template:
+    spec:
+      containers:
+        - name: turf-mcp-server
+          env:
+            # The repositories init may fetch a configuration from: prefixes
+            # separated by commas. This one admits the examples package,
+            # ghcr.io/turfbuild/turf-examples/package. Unset, every source is
+            # refused. The engine has the same list (engine.yaml).
+            - name: TURF_CONFIG_SOURCES
+              value: ghcr.io/turfbuild/turf-examples
+            - name: TF_DATA_DIR
+              $patch: delete
+          # A mount's merge key is its mountPath.
+          volumeMounts:
+            - mountPath: /turf/examples
+              $patch: delete
+            - mountPath: /turf/data
+              $patch: delete
+      volumes:
+        - name: examples
+          $patch: delete
+        - name: data
+          $patch: delete

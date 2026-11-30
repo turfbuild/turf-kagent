@@ -76,7 +76,8 @@ Turf a path inside it,
 [`terraform/aws/lambda-fleet`](https://github.com/turfbuild/turf-examples/tree/main/terraform/aws/lambda-fleet):
 one execution role, a fleet of Lambda functions, a public URL for each, and a turf action that
 verifies the rollout. The agent operates it; it does not edit it. A change is a new image
-version.
+version. A variant names the configuration by reference instead, with no image mounted
+([The configuration by reference](#the-configuration-by-reference)).
 
 ## Who may talk to whom
 
@@ -294,6 +295,66 @@ kagent also serves its Sessions over MCP at `http://localhost:8083/mcp` (`list_s
 ```sh
 claude mcp add --transport http kagent http://localhost:8083/mcp
 ```
+
+## The configuration by reference
+
+[`manifests/turf-by-reference`](manifests/turf-by-reference) and
+[`manifests/kagent-by-reference`](manifests/kagent-by-reference) run the same showcase with no
+configuration volume. The agent names the configuration to `init` by its source, the
+turf-examples repository published as an OpenTofu module package, and the MCP server and every
+engine pod fetch it for themselves:
+
+```
+init({ source: "oci://ghcr.io/turfbuild/turf-examples/package//terraform/aws/lambda-fleet?tag=1.1.0" })
+```
+
+`init` resolves the tag to a digest once and reports the digest it pinned. An engine pod keeps
+the package under its data directory (`/turf/data/@sources`), so a pod Knative starts from zero
+fetches it again, as it installs its providers again. The variant needs Turf 1.6: it leaves the
+image tags in `manifests/turf` as they are, so raise all three (and `knative.tag`) to a 1.6
+release first. The overlays change only this:
+
+- the examples image volume and its mounts go from the MCP server and the engine;
+- `TURF_CONFIG_SOURCES` on the server and `TURF_ENGINE_CONFIG_SOURCES` on the engine admit
+  `ghcr.io/turfbuild/turf-examples`, the prefix of the package's repository;
+- the server's `TF_DATA_DIR` and its `/turf/data` volume go, since they existed for a read-only
+  mount;
+- the agent's prompt names the source instead of a path ("Scope" in
+  [`agent.yaml`](manifests/kagent-by-reference/agent.yaml); the rest of the prompt is the
+  base's).
+
+Install it with the same script:
+
+```sh
+VARIANT=by-reference ./setup/up.sh
+```
+
+On a cluster that `setup/up.sh` set up already, `kubectl apply -k` the two directories instead.
+
+**A new version of the configuration**, in each shape:
+
+- *Mounted* (the base): publish a new examples image, change its `reference` in both
+  [`mcp-server.yaml`](manifests/turf/mcp-server.yaml) and [`engine.yaml`](manifests/turf/engine.yaml),
+  and apply. The MCP server's pod is replaced and the engine gets a new Knative revision; the
+  agent's next `init` reads the new files.
+- *By reference*: publish a new package version and ask the agent to use it ("move demo to
+  examples 1.2.0"). It calls `init` with the new tag, then `open` again for each workspace;
+  nothing restarts. The version new Sessions start from is the default in the variant's prompt.
+
+**A private package repository.** The examples package is public, so the variant mounts no
+credential. For a private one, [`registry-credentials.yaml`](manifests/turf-by-reference/registry-credentials.yaml)
+mounts a `kubernetes.io/dockerconfigjson` Secret into the MCP server's pod and every engine pod
+as `~/.docker/config.json`, where OpenTofu looks for it. It says how to create the Secret, and its
+two entries in the overlay's `kustomization.yaml` are commented out.
+
+**Two guards matter more here.** An engine that fetches configurations runs what it is named,
+with its AWS key. The first guard is the list of sources: the engine and the server refuse a
+source outside `ghcr.io/turfbuild/turf-examples` before fetching anything. The second is a fenced
+Restate ingress: the engine serves only requests restate-server signed, and restate-server's
+ingress admits only the MCP server and the console (`security.networkPeers` in
+[`restate-cluster.yaml`](manifests/turf/restate-cluster.yaml)), so nothing else in the cluster can
+start a convergence that names a source. The variant keeps both, and every network policy, as the
+base has them.
 
 ## Notes
 
