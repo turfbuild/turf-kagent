@@ -76,7 +76,7 @@ spec:
       containers:
         - name: turf-mcp-server
           # The same image as engine.yaml and console.yaml: keep the three tags equal.
-          image: ghcr.io/turfbuild/turf-mcp-server:v1.5.1
+          image: ghcr.io/turfbuild/turf-mcp-server:v1.6.0
           args:
             - --transport=http
             - --addr=:3000
@@ -93,6 +93,12 @@ spec:
             # in the README.
             # - name: TURF_ACCEPT_EULA
             #   value: "yes"
+            # The repositories init may fetch a configuration from: prefixes
+            # separated by commas. This one admits the examples package,
+            # ghcr.io/turfbuild/turf-examples/package. Unset, every source is
+            # refused. The engine has the same list (engine.yaml).
+            - name: TURF_CONFIG_SOURCES
+              value: ghcr.io/turfbuild/turf-examples
             - name: TURF_MCP_AUTH_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -108,10 +114,6 @@ spec:
             # on the plan it is about.
             - name: TURF_CONSOLE_URL
               value: http://localhost:8873
-            # Where init's module install goes, as tofu's TF_DATA_DIR: the
-            # configurations under /turf/examples are read-only.
-            - name: TF_DATA_DIR
-              value: /turf/data
             - name: TF_CLI_CONFIG_FILE
               value: /turf/cli/turf.tfrc
           ports:
@@ -134,16 +136,11 @@ spec:
               drop: [ALL]
             seccompProfile:
               type: RuntimeDefault
-          # The examples image, read-only: the agent names a path inside it to
-          # init, and the same path exists in the engine's pods (engine.yaml),
-          # so no --workdir mapping is needed. The rest is this pod's own
-          # scratch.
+          # No configuration is mounted. init takes the configuration's source:
+          # it resolves the tag to a digest, reports the digest, and fetches
+          # the package into this pod's own scratch (--tmp-dir), read-only.
+          # Each engine pod fetches the same digest for itself (engine.yaml).
           volumeMounts:
-            - name: examples
-              mountPath: /turf/examples
-              readOnly: true
-            - name: data
-              mountPath: /turf/data
             - name: plugins
               mountPath: /turf/plugins
             - name: tmp
@@ -151,13 +148,20 @@ spec:
             - name: cli-config
               mountPath: /turf/cli
               readOnly: true
+            # Registry credentials, for a private package repository. The
+            # examples package is public, so none are mounted. Both pods need
+            # them: init resolves the tag here, and each engine pod fetches the
+            # package itself. Create the Secret, then uncomment this mount and
+            # its volume below, here and in engine.yaml:
+            #   kubectl create secret docker-registry turf-registry -n turf \
+            #     --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
+            # OpenTofu reads a Docker-style config.json from ~/.docker/, and the
+            # image's home is /home/turf. TF_TOKEN_<host> and DOCKER_CONFIG do
+            # not apply to an OCI registry.
+            # - name: registry-credentials
+            #   mountPath: /home/turf/.docker
+            #   readOnly: true
       volumes:
-        - name: examples
-          image:
-            reference: ghcr.io/turfbuild/turf-examples:1.0.0
-            pullPolicy: IfNotPresent
-        - name: data
-          emptyDir: {}
         - name: plugins
           emptyDir: {}
         - name: tmp
@@ -165,3 +169,9 @@ spec:
         - name: cli-config
           configMap:
             name: turf-cli-config
+        # - name: registry-credentials
+        #   secret:
+        #     secretName: turf-registry
+        #     items:
+        #       - key: .dockerconfigjson
+        #         path: config.json

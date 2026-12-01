@@ -69,19 +69,25 @@ approval point.
 **restate-server** ([`restate-cluster.yaml`](manifests/turf/restate-cluster.yaml)) is a
 `RestateCluster`, one node with its data on a PersistentVolume, provisioned by the operator.
 
-**The configuration** comes from the examples image, `ghcr.io/turfbuild/turf-examples`: the
-[turfbuild/turf-examples](https://github.com/turfbuild/turf-examples) repository, mounted
-read-only at `/turf/examples` in the MCP server's pod and every engine pod. The agent gives
-Turf a path inside it,
+**The configuration** is the [turfbuild/turf-examples](https://github.com/turfbuild/turf-examples)
+repository, published as an OpenTofu module package, `ghcr.io/turfbuild/turf-examples/package`.
+The agent names a directory in it to `init` by reference,
 [`terraform/aws/lambda-fleet`](https://github.com/turfbuild/turf-examples/tree/main/terraform/aws/lambda-fleet):
 one execution role, a fleet of Lambda functions, a public URL for each, and a turf action that
-verifies the rollout. The agent operates it; it does not edit it. A change is a new image
-version. A variant names the configuration by reference instead, with no image mounted
-([The configuration by reference](#the-configuration-by-reference)).
+verifies the rollout. The source names the package, the directory and the version:
+
+```
+init({ source: "oci://ghcr.io/turfbuild/turf-examples/package//terraform/aws/lambda-fleet?tag=1.1.0" })
+```
+
+`init` pins the tag to a digest, and the MCP server and every engine pod fetch the package for
+themselves; no pod mounts it. The agent operates the configuration; it does not edit it. A
+change is a new package version: the agent calls `init` with the new tag, then `open` again for
+each workspace, and nothing restarts.
 
 ## Who may talk to whom
 
-Five controls, each independent of the others.
+Six controls, each independent of the others.
 
 1. **A bearer token, kagent → the MCP server.** The server answers only requests carrying
    `Authorization: Bearer <token>` (`TURF_MCP_AUTH_TOKEN`), and 401 to anything else. kagent
@@ -115,6 +121,15 @@ Five controls, each independent of the others.
    `/login?token=…` and keeps a cookie, a program sends it as a bearer header, and only
    `/api/health` answers without it. A port-forward is the only way to the pod, and the token
    is what its reader then has to show. The links Turf hands the agent never carry it.
+6. **A list of sources, Turf → a package repository.** The MCP server fetches a configuration
+   only from a repository its `TURF_CONFIG_SOURCES` names, and the engine only from one its
+   `TURF_ENGINE_CONFIG_SOURCES` names. Both name the prefix `ghcr.io/turfbuild/turf-examples`,
+   and both refuse any other source before fetching anything; unset, they fetch from none. An
+   engine that fetches configurations runs what it is named, with its AWS key, so this list and
+   the fenced ingress (control 3) matter together: the list bounds what a convergence may name,
+   and the ingress who may start one. restate-server's ingress admits only the MCP server and
+   the console, and the engine serves only requests restate-server signed (control 2), so
+   nothing else in the cluster can start a convergence that names a source.
 
 Checked from a pod in the cluster with no business there (`kubectl run stray
 --image=curlimages/curl …`):
@@ -125,7 +140,7 @@ curl -m 5 http://restate.turf.svc:9070/health                           # timed 
 curl -m 5 http://turf-mcp-server.turf.svc:3000/mcp                      # timed out
 curl -m 5 http://turf-console.turf.svc:8873/api/health                  # timed out
 curl -m 5 http://<engine pod IP>:8012/                                  # timed out
-curl --http2-prior-knowledge http://turf-engine-v1-4.turf.svc.cluster.local/discover   # 401
+curl --http2-prior-knowledge http://turf-engine-v1-6.turf.svc.cluster.local/discover   # 401
 ```
 
 The last one goes through Kourier and reaches the engine, which refuses it: restate-server did
@@ -241,9 +256,10 @@ open "http://localhost:8873/login?token=$(cat .secrets/console-token)"
 ```
 
 1. **"Deploy the Lambda fleet as a stack called demo."** The agent loads Turf's deployment
-   skill, runs `init` on `/turf/examples/terraform/aws/lambda-fleet`, opens workspace `demo` on
-   the kubernetes backend, starts `up` with the stack's variables (two functions named
-   `turf-kagent-demo-0` and `-1`), plans, and stops at the approval point. kagent asks you to
+   skill, runs `init` on the examples package's `terraform/aws/lambda-fleet` at version 1.1.0
+   (it reports the digest it pinned), opens workspace `demo` on the kubernetes backend, starts
+   `up` with the stack's variables (two functions named `turf-kagent-demo-0` and `-1`), plans,
+   and stops at the approval point. kagent asks you to
    approve `apply`, and shows the convergence and the plan digest. The plan itself is the
    result of `show`, just above the call (9 to add: the execution role and its policy
    attachment, two functions, a URL and a permission for each, and the rollout marker), and
@@ -296,65 +312,46 @@ kagent also serves its Sessions over MCP at `http://localhost:8083/mcp` (`list_s
 claude mcp add --transport http kagent http://localhost:8083/mcp
 ```
 
-## The configuration by reference
+## The configuration package
 
-[`manifests/turf-by-reference`](manifests/turf-by-reference) and
-[`manifests/kagent-by-reference`](manifests/kagent-by-reference) run the same showcase with no
-configuration volume. The agent names the configuration to `init` by its source, the
-turf-examples repository published as an OpenTofu module package, and the MCP server and every
-engine pod fetch it for themselves:
+**A new version.** Publish a new version of the package and ask the agent to use it ("move demo
+to examples 1.2.0"). It calls `init` with the new tag, then `open` again for each workspace;
+nothing restarts. The version new Sessions start from is the default in the Scope section of
+the agent's prompt ([`agent.yaml`](manifests/kagent/agent.yaml)).
 
+**A private package repository.** The examples package is public, so no pod mounts a
+credential. For a private one, uncomment the `registry-credentials` volume and mount in both
+[`mcp-server.yaml`](manifests/turf/mcp-server.yaml) and [`engine.yaml`](manifests/turf/engine.yaml):
+`init` resolves the tag in the server, and every engine pod fetches the package itself. The
+volume is a `kubernetes.io/dockerconfigjson` Secret, `turf-registry`, mounted as
+`~/.docker/config.json`, where OpenTofu looks for it; `mcp-server.yaml` says how to create it.
+Both source lists must name the repository too.
+
+## Mounting the configuration instead
+
+A configuration can be mounted instead of named by reference: the same files at the same path
+in the MCP server's pod and every engine pod, from an image volume or any other volume. Add this
+to both pod specs:
+
+```yaml
+volumes:           # the pod's
+  - name: examples
+    image:
+      reference: ghcr.io/turfbuild/turf-examples:1.1.0
+      pullPolicy: IfNotPresent
+volumeMounts:      # the container's
+  - name: examples
+    mountPath: /turf/examples
+    readOnly: true
 ```
-init({ source: "oci://ghcr.io/turfbuild/turf-examples/package//terraform/aws/lambda-fleet?tag=1.1.0" })
-```
 
-`init` resolves the tag to a digest once and reports the digest it pinned. An engine pod keeps
-the package under its data directory (`/turf/data/@sources`), so a pod Knative starts from zero
-fetches it again, as it installs its providers again. The variant needs Turf 1.6: it leaves the
-image tags in `manifests/turf` as they are, so raise all three (and `knative.tag`) to a 1.6
-release first. The overlays change only this:
-
-- the examples image volume and its mounts go from the MCP server and the engine;
-- `TURF_CONFIG_SOURCES` on the server and `TURF_ENGINE_CONFIG_SOURCES` on the engine admit
-  `ghcr.io/turfbuild/turf-examples`, the prefix of the package's repository;
-- the server's `TF_DATA_DIR` and its `/turf/data` volume go, since they existed for a read-only
-  mount;
-- the agent's prompt names the source instead of a path ("Scope" in
-  [`agent.yaml`](manifests/kagent-by-reference/agent.yaml); the rest of the prompt is the
-  base's).
-
-Install it with the same script:
-
-```sh
-VARIANT=by-reference ./setup/up.sh
-```
-
-On a cluster that `setup/up.sh` set up already, `kubectl apply -k` the two directories instead.
-
-**A new version of the configuration**, in each shape:
-
-- *Mounted* (the base): publish a new examples image, change its `reference` in both
-  [`mcp-server.yaml`](manifests/turf/mcp-server.yaml) and [`engine.yaml`](manifests/turf/engine.yaml),
-  and apply. The MCP server's pod is replaced and the engine gets a new Knative revision; the
-  agent's next `init` reads the new files.
-- *By reference*: publish a new package version and ask the agent to use it ("move demo to
-  examples 1.2.0"). It calls `init` with the new tag, then `open` again for each workspace;
-  nothing restarts. The version new Sessions start from is the default in the variant's prompt.
-
-**A private package repository.** The examples package is public, so the variant mounts no
-credential. For a private one, [`registry-credentials.yaml`](manifests/turf-by-reference/registry-credentials.yaml)
-mounts a `kubernetes.io/dockerconfigjson` Secret into the MCP server's pod and every engine pod
-as `~/.docker/config.json`, where OpenTofu looks for it. It says how to create the Secret, and its
-two entries in the overlay's `kustomization.yaml` are commented out.
-
-**Two guards matter more here.** An engine that fetches configurations runs what it is named,
-with its AWS key. The first guard is the list of sources: the engine and the server refuse a
-source outside `ghcr.io/turfbuild/turf-examples` before fetching anything. The second is a fenced
-Restate ingress: the engine serves only requests restate-server signed, and restate-server's
-ingress admits only the MCP server and the console (`security.networkPeers` in
-[`restate-cluster.yaml`](manifests/turf/restate-cluster.yaml)), so nothing else in the cluster can
-start a convergence that names a source. The variant keeps both, and every network policy, as the
-base has them.
+The MCP server also needs `TF_DATA_DIR=/turf/data` on an `emptyDir`, since `init`'s module
+install cannot write beside a read-only configuration. The agent then names the path to `init`,
+`/turf/examples/terraform/aws/lambda-fleet`, in place of the source, so change the prompt's
+Scope section to match. A new version is a new image `reference` in both pod specs, and
+replaced pods. Choose it for a registry that issues only short-lived tokens, or a configuration
+that already reaches the pods as a volume. The full treatment:
+https://turf.build/docs/cluster/images/.
 
 ## Notes
 
@@ -392,10 +389,10 @@ base has them.
   AWS credential check them. A URL behind IAM auth would need a signed request, and so a
   credential the agent is not meant to have; there, let a provider's action do the check in
   the engine.
-- **The examples image holds every example**, and the agent can `init` any path in it. What a
-  plan can then do is still bounded by the engine's key and a person's approval. Only
+- **The examples package holds every example**, and the agent can `init` any directory in it.
+  What a plan can then do is still bounded by the engine's key and a person's approval. Only
   configurations that commit their lock file and write nothing at plan time run from the
-  read-only mount.
+  package, which is read-only.
 - **The sandbox has `wget`, not `curl`** (busybox, in kagent's runtime image), and the agent's
   prompt says so. It trusts the egress gateway's CA, which terminates TLS to apply the policy.
 - **kagent's approval request shows only the call**: a convergence id and a digest. On kagent
@@ -416,13 +413,14 @@ base has them.
   request 30 minutes (`abort-timeout`, raised from 10), and the engine's Knative revision
   allows an hour; raise both together for a slower resource. The engine sets nothing of its
   own.
-- **Scale from zero has a cost.** Each new engine pod installs providers and modules the first
-  time a step lands on it; its caches are its own and go when Knative scales it away.
+- **Scale from zero has a cost.** Each new engine pod fetches the configuration package again
+  and installs providers and modules the first time a step lands on it; its caches are its own
+  and go when Knative scales it away.
 - **Keep `knative.tag` and the image together.** A new tag is a new Restate deployment; the
   same tag with a new image updates in place, which Restate allows only for a change compatible
   with invocations in flight.
 - **Versions.** kagent 1.0.0, Knative Serving 1.24.0 with Kourier, the Restate operator
-  3.2.0, restate-server 1.8.1, Turf 1.4.0, on kind with Kubernetes 1.37.0.
+  3.2.0, restate-server 1.8.1, Turf 1.6.0, on kind with Kubernetes 1.37.0.
 
 ## Clean up
 

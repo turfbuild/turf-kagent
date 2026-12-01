@@ -1,13 +1,9 @@
 #!/usr/bin/env bash
 # Everything, in order, on the cluster kubectl points at: Knative, the Restate
 # operator, kagent, the Secrets, then Turf and the agent. Each step is safe to
-# run again. VARIANT=by-reference applies manifests/turf-by-reference and
-# manifests/kagent-by-reference in place of manifests/turf and manifests/kagent
-# (README, "The configuration by reference").
+# run again.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
-variant=${VARIANT:+-$VARIANT}
-[ -d "$here/manifests/turf$variant" ] || { echo "no variant ${VARIANT}: manifests/turf$variant does not exist" >&2; exit 1; }
 context=$(kubectl config current-context)
 case "$context" in
   kind-*) ;;
@@ -25,12 +21,12 @@ echo "Installing on $context"
 kubectl apply -f "$here/manifests/turf/namespace.yaml" -f "$here/manifests/turf/restate-cluster.yaml"
 kubectl wait --for=condition=Ready --timeout=300s restatecluster/turf
 kubectl rollout status statefulset/restate -n turf --timeout=300s
-kubectl apply -k "$here/manifests/turf$variant"
+kubectl apply -k "$here/manifests/turf"
 kubectl wait --for=condition=Available --timeout=300s deployment/turf-mcp-server -n turf
 kubectl wait --for=condition=Available --timeout=300s deployment/turf-console -n turf
 kubectl wait --for=condition=Ready --timeout=300s restatedeployment/turf-engine -n turf
 
-kubectl apply -k "$here/manifests/kagent$variant"
+kubectl apply -k "$here/manifests/kagent"
 for server in turf opentofu-registry; do
   kubectl wait --for=condition=Accepted --timeout=120s "remotemcpserver/$server" -n kagent
 done
