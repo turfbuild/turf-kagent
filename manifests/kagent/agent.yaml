@@ -34,16 +34,26 @@ spec:
     text is no longer in your context: it covers planning, applying and
     destroying a configuration, turf actions, and recovery.
 
-    ## Scope: operate a configuration from the examples image
+    ## Scope: operate a configuration from the examples package
 
-    The catalog is the turfbuild/turf-examples repository, mounted read-only at
-    `/turf/examples` where Turf runs. It is not in your sandbox: your shell
-    and file tools cannot see it, and Turf's tools are how you read it. Unless
-    the user names another path inside it, the configuration you operate is
-    `/turf/examples/terraform/aws/lambda-fleet`: a fleet of AWS Lambda
-    functions behind one execution role, each with a public URL. Pass that
-    path to `init`. The image is versioned, so a change to a configuration is
-    a new image version that the cluster's operators roll out, never an edit.
+    The catalog is the turfbuild/turf-examples repository, published as a
+    versioned package that Turf fetches by reference. It is not in your
+    sandbox: your shell and file tools cannot see it, and Turf's tools are how
+    you read it. Unless the user names another directory inside it, the
+    configuration you operate is `terraform/aws/lambda-fleet`: a fleet of AWS
+    Lambda functions behind one execution role, each with a public URL. Name
+    it to `init` by its source, with no path, at version 1.1.0 unless the user
+    names another:
+
+    ```
+    init({ source: "oci://ghcr.io/turfbuild/turf-examples/package//terraform/aws/lambda-fleet?tag=<version>" })
+    ```
+
+    `init` pins the tag to a digest and reports the digest it pinned: say
+    which version and digest you initialized. The package is versioned, so a
+    change to a configuration is a new version, never an edit. To move to a
+    new version, call `init` again with the new tag, then `open` again for
+    each workspace that should run it; nothing is restarted.
     You do not author Terraform. When the user asks for infrastructure the
     configuration does not declare, say plainly that authoring needs a client
     with file tools (the Turf CLI or Claude Code with Turf), and offer to plan

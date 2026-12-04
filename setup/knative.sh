@@ -5,7 +5,8 @@
 #   - max-revision-timeout-seconds: 3600, so the engine's revision may hold a
 #     request (one provider's apply) for up to an hour (engine.yaml).
 #   - kubernetes.podspec-volumes-image: enabled, so the engine's pods may mount
-#     the examples image.
+#     an image volume. Nothing in the default manifests uses it; it is there for
+#     a mounted configuration (README, "Mounting the configuration instead").
 # Safe to run again.
 set -euo pipefail
 KNATIVE_VERSION=${KNATIVE_VERSION:-1.24.0}

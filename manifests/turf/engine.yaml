@@ -37,7 +37,7 @@ spec:
     # Revision under the same deployment), which Restate allows only for a
     # change compatible with invocations in flight: change the tag with the
     # image.
-    tag: v1-4
+    tag: v1-6
     minScale: 0
     # Every pod that takes part in a stack's round starts that stack's
     # providers, and one AWS provider is most of a gigabyte once it has loaded
@@ -64,7 +64,7 @@ spec:
       containers:
         - name: turf-engine
           # The same image as mcp-server.yaml and console.yaml: keep the three tags equal.
-          image: ghcr.io/turfbuild/turf-mcp-server:v1.5.1
+          image: ghcr.io/turfbuild/turf-mcp-server:v1.6.0
           command: ["/turf-engine"]
           args:
             - --addr=0.0.0.0:9080
@@ -72,9 +72,11 @@ spec:
             # start, that restate-server is a release it supports.
             - --register=false
             - --admin-addr=http://restate.turf.svc:9070
-            # Each pod's own caches, emptied when Knative scales it away: a
-            # pod installs providers and modules again the first time a step
-            # lands on it.
+            # Each pod's own caches, emptied when Knative scales it away. A pod
+            # keeps a configuration package it fetched under the data directory
+            # (/turf/data/@sources), read-only, and a pod Knative has just
+            # started fetches the package again the first time a step lands on
+            # it, as it installs providers and modules again.
             - --plugin-cache-dir=/turf/plugins
             - --data-dir=/turf/data
           env:
@@ -107,6 +109,12 @@ spec:
                   key: secret-access-key
             - name: AWS_REGION
               value: us-west-2
+            # The repositories a convergence may name a configuration from:
+            # the same value as the MCP server's TURF_CONFIG_SOURCES
+            # (mcp-server.yaml), and every replica runs with the same value.
+            # Unset, the engine fetches from none.
+            - name: TURF_ENGINE_CONFIG_SOURCES
+              value: ghcr.io/turfbuild/turf-examples
           # The engine speaks HTTP/2 without TLS, and nothing else: Knative's
           # port name says so (h2c), and its default readiness check, a TCP
           # connect, is the only kind it answers.
@@ -128,9 +136,6 @@ spec:
             seccompProfile:
               type: RuntimeDefault
           volumeMounts:
-            - name: examples
-              mountPath: /turf/examples
-              readOnly: true
             - name: data
               mountPath: /turf/data
             - name: plugins
@@ -138,16 +143,12 @@ spec:
             - name: cli-config
               mountPath: /turf/cli
               readOnly: true
+            # Registry credentials, for a private package repository: uncomment
+            # this mount and its volume below, as mcp-server.yaml says.
+            # - name: registry-credentials
+            #   mountPath: /home/turf/.docker
+            #   readOnly: true
       volumes:
-        # Knative admits image volumes with kubernetes.podspec-volumes-image
-        # (setup/knative.sh).
-        # The examples image: the turfbuild/turf-examples repository, read-only.
-        # The agent gives Turf the path of the configuration to run inside it
-        # (terraform/aws/lambda-fleet).
-        - name: examples
-          image:
-            reference: ghcr.io/turfbuild/turf-examples:1.0.0
-            pullPolicy: IfNotPresent
         - name: data
           emptyDir: {}
         - name: plugins
@@ -155,3 +156,9 @@ spec:
         - name: cli-config
           configMap:
             name: turf-cli-config
+        # - name: registry-credentials
+        #   secret:
+        #     secretName: turf-registry
+        #     items:
+        #       - key: .dockerconfigjson
+        #         path: config.json
