@@ -140,7 +140,7 @@ curl -m 5 http://restate.turf.svc:9070/health                           # timed 
 curl -m 5 http://turf-mcp-server.turf.svc:3000/mcp                      # timed out
 curl -m 5 http://turf-console.turf.svc:8873/api/health                  # timed out
 curl -m 5 http://<engine pod IP>:8012/                                  # timed out
-curl --http2-prior-knowledge http://turf-engine-v1-6.turf.svc.cluster.local/discover   # 401
+curl --http2-prior-knowledge http://turf-engine-v1-7.turf.svc.cluster.local/discover   # 401
 ```
 
 The last one goes through Kourier and reaches the engine, which refuses it: restate-server did
@@ -420,7 +420,7 @@ https://turf.build/docs/cluster/images/.
   same tag with a new image updates in place, which Restate allows only for a change compatible
   with invocations in flight.
 - **Versions.** kagent 1.0.0, Knative Serving 1.24.0 with Kourier, the Restate operator
-  3.2.0, restate-server 1.8.1, Turf 1.6.0, on kind with Kubernetes 1.37.0.
+  3.2.0, restate-server 1.8.1, Turf 1.7.0, on kind with Kubernetes 1.37.0.
 
 ## Clean up
 

@@ -37,7 +37,7 @@ spec:
     # Revision under the same deployment), which Restate allows only for a
     # change compatible with invocations in flight: change the tag with the
     # image.
-    tag: v1-6
+    tag: v1-7
     minScale: 0
     # Every pod that takes part in a stack's round starts that stack's
     # providers, and one AWS provider is most of a gigabyte once it has loaded
@@ -64,7 +64,7 @@ spec:
       containers:
         - name: turf-engine
           # The same image as mcp-server.yaml and console.yaml: keep the three tags equal.
-          image: ghcr.io/turfbuild/turf-mcp-server:v1.6.0
+          image: ghcr.io/turfbuild/turf-mcp-server:v1.7.0
           command: ["/turf-engine"]
           args:
             - --addr=0.0.0.0:9080
